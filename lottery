@@ -1,0 +1,342 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="mobile-web-app-capable" content="yes">
+    <title>500元豪華刮刮樂</title>
+    
+    <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
+    <style>
+        /* 基礎重置與深色背景 */
+        body {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            background-color: #2b2b2b;
+            color: #fff;
+            margin: 0;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            padding: 20px 10px; /* 手機端左右留白少一點 */
+            min-height: 100vh;
+            box-sizing: border-box;
+            overscroll-behavior-y: contain; /* 防止下拉重新整理 */
+        }
+
+        /* 控制面板區 */
+        .dashboard {
+            background: #444;
+            padding: 15px 20px;
+            border-radius: 10px;
+            margin-bottom: 20px;
+            text-align: center;
+            box-shadow: 0 4px 10px rgba(0,0,0,0.5);
+            width: 100%;
+            max-width: 320px; /* 限制最大寬度適應手機 */
+            box-sizing: border-box;
+        }
+        .dashboard h2 { margin: 10px 0; font-size: 1.5em; }
+        .dashboard span { font-weight: bold; color: #ffd700; font-size: 1.2em; }
+        
+        /* 購買區塊排版 */
+        .buy-section {
+            margin: 15px 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            gap: 10px;
+        }
+        
+        #buy-amount {
+            padding: 8px;
+            font-size: 16px;
+            border-radius: 5px;
+            border: 1px solid #ccc;
+            width: 60px;
+            text-align: center;
+        }
+
+        .btn {
+            background: #e53935; color: white; border: none; padding: 10px 15px;
+            border-radius: 5px; cursor: pointer; font-size: 16px;
+            transition: 0.2s;
+            touch-action: manipulation; /* 提升手機按鈕點擊反應速度 */
+        }
+        .btn:active { background: #b71c1c; transform: scale(0.98); }
+        .btn:disabled { background: #777; cursor: not-allowed; transform: none; }
+
+        /* 刮刮樂卡片本體 */
+        .ticket {
+            background: linear-gradient(135deg, #d32f2f, #f44336);
+            border: 5px solid #ffeb3b;
+            border-radius: 15px;
+            padding: 15px;
+            width: 100%;
+            max-width: 320px;
+            box-sizing: border-box;
+            box-shadow: 0 10px 20px rgba(0,0,0,0.5);
+            display: none;
+            flex-direction: column;
+            align-items: center;
+        }
+        .ticket-header {
+            font-size: 22px; font-weight: bold; color: #ffeb3b;
+            margin-bottom: 15px; text-shadow: 2px 2px 4px rgba(0,0,0,0.5);
+        }
+
+        /* 4個刮獎區的網格 */
+        .grid-container {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 10px;
+            width: 100%;
+        }
+
+        /* 單個刮獎區 */
+        .scratch-zone {
+            position: relative;
+            width: 100%;
+            aspect-ratio: 1.4 / 1; /* 確保比例 */
+            background: #fff;
+            border-radius: 8px;
+            overflow: hidden;
+        }
+        .prize-text {
+            position: absolute;
+            width: 100%; height: 100%;
+            display: flex; justify-content: center; align-items: center;
+            font-size: 20px; font-weight: bold; color: #d32f2f;
+        }
+        canvas {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            cursor: pointer;
+            touch-action: none; /* 極度重要：防止手機刮除時滑動螢幕 */
+        }
+        
+        #result-msg {
+            margin-top: 15px; font-size: 18px; font-weight: bold; color: #ffeb3b; min-height: 24px; text-align: center;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="dashboard">
+        <h2>💰 玩家錢包：<span id="wallet">2000</span> 元</h2>
+        <p>持有刮刮樂：<span id="ticket-count">0</span> 張</p>
+        
+        <div class="buy-section">
+            <label for="buy-amount">購買數量：</label>
+            <input type="number" id="buy-amount" inputmode="numeric" min="1" value="1">
+            <button class="btn" onclick="buyCustomTickets()">購買</button>
+        </div>
+        
+        <button class="btn" id="play-btn" style="background:#4CAF50; width: 100%; padding: 15px;" onclick="startNewTicket()" disabled>開始刮下一張</button>
+    </div>
+
+    <div class="ticket" id="ticket">
+        <div class="ticket-header">✨ 500元 好運連連 ✨</div>
+        <div class="grid-container" id="zones-container"></div>
+        <div id="result-msg"></div>
+    </div>
+
+    <script>
+        let wallet = 2000; 
+        let tickets = 0;
+        const TICKET_PRICE = 500;
+        let currentTotalWin = 0;
+        let zonesScratched = 0; 
+        let isPlaying = false;
+
+        const elWallet = document.getElementById('wallet');
+        const elTickets = document.getElementById('ticket-count');
+        const btnPlay = document.getElementById('play-btn');
+        const elTicket = document.getElementById('ticket');
+        const elZones = document.getElementById('zones-container');
+        const elResultMsg = document.getElementById('result-msg');
+        const inputBuyAmount = document.getElementById('buy-amount');
+
+        function buyCustomTickets() {
+            const amount = parseInt(inputBuyAmount.value, 10);
+            if (isNaN(amount) || amount <= 0) {
+                alert("請輸入大於 0 的有效購買數量！");
+                return;
+            }
+            const cost = amount * TICKET_PRICE;
+            if (wallet >= cost) {
+                wallet -= cost;
+                tickets += amount;
+                updateDashboard();
+            } else {
+                alert(`餘額不足！購買 ${amount} 張需 ${cost} 元，您僅剩 ${wallet} 元。`);
+            }
+        }
+
+        function updateDashboard() {
+            elWallet.innerText = wallet;
+            elTickets.innerText = tickets;
+            btnPlay.disabled = (tickets === 0 || isPlaying);
+        }
+
+        function getRandomPrize() {
+            const pool = [0, 0, 0, 0, 0, 0, 200, 200, 500, 1000, 2000];
+            return pool[Math.floor(Math.random() * pool.length)];
+        }
+
+        function startNewTicket() {
+            if (tickets <= 0) return;
+            tickets--;
+            isPlaying = true;
+            updateDashboard();
+            
+            elTicket.style.display = 'flex';
+            elZones.innerHTML = ''; 
+            elResultMsg.innerText = '請刮開所有區域！';
+            currentTotalWin = 0;
+            zonesScratched = 0;
+
+            for (let i = 0; i < 4; i++) {
+                const prizeAmount = getRandomPrize();
+                currentTotalWin += prizeAmount;
+                createScratchZone(prizeAmount);
+            }
+        }
+
+        function createScratchZone(amount) {
+            const zone = document.createElement('div');
+            zone.className = 'scratch-zone';
+            
+            const prizeText = document.createElement('div');
+            prizeText.className = 'prize-text';
+            prizeText.innerText = amount === 0 ? '沒中' : `$${amount}`;
+            
+            const canvas = document.createElement('canvas');
+            // 手機版動態取得父元素的寬高
+            const rect = zone.getBoundingClientRect();
+            // 預設給定一個比例大小，稍後用 CSS 控制縮放
+            canvas.width = 140; 
+            canvas.height = 100;
+            const ctx = canvas.getContext('2d', { willReadFrequently: true });
+            
+            ctx.fillStyle = '#b0bec5';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.fillStyle = '#fff'; ctx.font = '16px sans-serif'; ctx.textAlign = 'center';
+            ctx.fillText('刮開', canvas.width/2, canvas.height/2 + 6);
+
+            ctx.globalCompositeOperation = 'destination-out';
+
+            zone.appendChild(prizeText);
+            zone.appendChild(canvas);
+            elZones.appendChild(zone);
+
+            setupScratchEvents(canvas, ctx);
+        }
+
+        function setupScratchEvents(canvas, ctx) {
+            let isDrawing = false;
+            let isCleared = false; 
+
+            function scratch(e) {
+                if (!isDrawing || isCleared) return;
+                e.preventDefault(); 
+                
+                const rect = canvas.getBoundingClientRect();
+                // 計算縮放比例 (因為 canvas 標籤有實際寬高，與 CSS 顯示寬高不同)
+                const scaleX = canvas.width / rect.width;
+                const scaleY = canvas.height / rect.height;
+
+                const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+                const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+
+                const x = (clientX - rect.left) * scaleX;
+                const y = (clientY - rect.top) * scaleY;
+
+                ctx.beginPath();
+                ctx.arc(x, y, 15, 0, Math.PI * 2);
+                ctx.fill();
+            }
+
+            function checkClearArea() {
+                if (isCleared) return;
+                const imageData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+                const pixels = imageData.data;
+                let transparentPixels = 0;
+
+                for (let i = 3; i < pixels.length; i += 4) {
+                    if (pixels[i] < 128) transparentPixels++;
+                }
+
+                const percent = (transparentPixels / (pixels.length / 4)) * 100;
+
+                if (percent > 50) {
+                    isCleared = true;
+                    ctx.clearRect(0, 0, canvas.width, canvas.height); 
+                    canvas.style.pointerEvents = 'none'; 
+                    zoneCompleted(); 
+                }
+            }
+
+            const startDraw = (e) => { isDrawing = true; scratch(e); };
+            const stopDraw = () => { isDrawing = false; checkClearArea(); }; 
+
+            canvas.addEventListener('mousedown', startDraw);
+            canvas.addEventListener('mousemove', scratch);
+            canvas.addEventListener('mouseup', stopDraw);
+            canvas.addEventListener('mouseleave', stopDraw);
+            
+            // 加入 { passive: false } 確保 e.preventDefault() 能正常運作防止畫面滑動
+            canvas.addEventListener('touchstart', startDraw, { passive: false });
+            canvas.addEventListener('touchmove', scratch, { passive: false });
+            canvas.addEventListener('touchend', stopDraw);
+        }
+
+        function zoneCompleted() {
+            zonesScratched++;
+            if (zonesScratched === 4) {
+                isPlaying = false;
+                wallet += currentTotalWin;
+                updateDashboard();
+
+                if (currentTotalWin > 0) {
+                    elResultMsg.innerText = `🎉 贏得 ${currentTotalWin} 元！ 🎉`;
+                    triggerFireworks(currentTotalWin);
+                } else {
+                    elResultMsg.innerText = `😢 銘謝惠顧！`;
+                }
+            }
+        }
+
+        function triggerFireworks(amount) {
+            if (amount <= 200) {
+                confetti({ particleCount: 50, spread: 60, origin: { y: 0.8 } });
+            } else if (amount <= 500) {
+                confetti({ particleCount: 100, spread: 70, origin: { x: 0.2, y: 0.8 }, colors: ['#bb0000', '#ffffff'] });
+                confetti({ particleCount: 100, spread: 70, origin: { x: 0.8, y: 0.8 }, colors: ['#bb0000', '#ffffff'] });
+            } else if (amount <= 1000) {
+                const duration = 2000;
+                const end = Date.now() + duration;
+                (function frame() {
+                    confetti({ particleCount: 5, angle: 60, spread: 55, origin: { x: 0 }, colors: ['#ffcc00', '#ffeb3b'] });
+                    confetti({ particleCount: 5, angle: 120, spread: 55, origin: { x: 1 }, colors: ['#ffcc00', '#ffeb3b'] });
+                    if (Date.now() < end) requestAnimationFrame(frame);
+                }());
+            } else {
+                const duration = 3000;
+                const animationEnd = Date.now() + duration;
+                const defaults = { startVelocity: 30, spread: 360, ticks: 60, zIndex: 0 };
+                function randomInRange(min, max) { return Math.random() * (max - min) + min; }
+
+                const interval = setInterval(function() {
+                    const timeLeft = animationEnd - Date.now();
+                    if (timeLeft <= 0) return clearInterval(interval);
+                    const particleCount = 50 * (timeLeft / duration);
+                    confetti(Object.assign({}, defaults, { particleCount, origin: { x: randomInRange(0.1, 0.3), y: Math.random() - 0.2 } }));
+                    confetti(Object.assign({}, defaults, { particleCount, origin: { x: randomInRange(0.7, 0.9), y: Math.random() - 0.2 } }));
+                }, 250);
+            }
+        }
+    </script>
+</body>
+</html>
